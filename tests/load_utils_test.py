@@ -141,8 +141,8 @@ def test_load_imgs_from_tree():
 
         assert loaded_xr.equals(data_xr[:1, :, :, :2])
 
-        # check that an error raises when a channel provided does not exist
-        with pytest.raises(ValueError):
+        # The folder contains images, but none match the requested channel.
+        with pytest.raises(ValueError, match="'all channels in folder' is empty"):
             loaded_xr = load_utils.load_imgs_from_tree(
                 temp_dir, img_sub_folder="TIFs", channels=["chan4"]
             )

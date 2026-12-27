@@ -88,10 +88,21 @@ def test_verify_same_elements():
     assert misc_utils.verify_same_elements(one=[1], two=[None])
     assert misc_utils.verify_same_elements(one=[None], two=[None])
 
-    # Test `[]`, an empty list for combinations of arguments
-    assert not misc_utils.verify_same_elements(one=[1], two=[])
-    assert not misc_utils.verify_same_elements(one=[], two=[1])
+    # Two empty lists match.
     assert misc_utils.verify_same_elements(one=[], two=[])
+
+
+@pytest.mark.parametrize(
+    "one, two, empty_name",
+    [([], [1, 2, 3], "first list"), ([1, 2, 3], [], "second list")],
+)
+def test_verify_same_elements_one_empty(one, two, empty_name):
+    message = f"'{empty_name}' is empty"
+    with pytest.raises(ValueError, match=message):
+        misc_utils.verify_same_elements(first_list=one, second_list=two)
+
+    with pytest.warns(UserWarning, match=message):
+        assert misc_utils.verify_same_elements(first_list=one, second_list=two, warn=True)
 
 
 def test_create_invalid_data_str():
