@@ -169,18 +169,21 @@ def verify_same_elements(enforce_order=False, warn=False, **kwargs) -> bool:
     # Check if either list inputs are `None` (or both)
     if any(v == [None] for v in [list_one_cast, list_two_cast]):
         return True
-    # If both lists are empty
-    if all(len(v) == 0 for v in [list_one_cast, list_two_cast]):
+    if not list_one_cast and not list_two_cast:
         return True
-    # If either list one, or two have a length of 0, but not both.
-    if (len(list_one_cast) == 0) is not (len(list_two_cast) == 0):
-        return False
 
     list_one_name, list_two_name = kwargs.keys()
     list_one_name = list_one_name.replace("_", " ")
     list_two_name = list_two_name.replace("_", " ")
 
-    if not np.all(set(list_one_cast) == set(list_two_cast)):
+    if not list_one_cast or not list_two_cast:
+        empty_name = list_one_name if not list_one_cast else list_two_name
+        err_str = f"List '{empty_name}' is empty."
+        if warn:
+            warnings.warn(err_str)
+        else:
+            raise ValueError(err_str)
+    elif not np.all(set(list_one_cast) == set(list_two_cast)):
         # Values in list one that are not in list two
         missing_vals_1 = [str(val) for val in set(list_one_cast) - set(list_two_cast)]
 
