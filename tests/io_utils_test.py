@@ -154,6 +154,21 @@ def test_list_files():
         )
 
 
+@pytest.mark.parametrize("list_entries", [io_utils.list_files, io_utils.list_folders])
+def test_literal_delimiters(tmp_path, list_entries):
+    names = ["R6C1.tiff", "R6C10.tiff", "R6C1_tiff.csv", "tiff.csv", "R6C1+2.txt"]
+    for name in names:
+        if list_entries is io_utils.list_files:
+            (tmp_path / name).touch()
+        else:
+            (tmp_path / name).mkdir()
+
+    assert sorted(list_entries(tmp_path, ".tiff")) == ["R6C1.tiff", "R6C10.tiff"]
+    assert list_entries(tmp_path, "+") == ["R6C1+2.txt"]
+    assert list_entries(tmp_path, "R6C1_") == ["R6C1_tiff.csv"]
+    assert sorted(list_entries(tmp_path, ["R6C1.tiff", "+"])) == ["R6C1+2.txt", "R6C1.tiff"]
+
+
 def test_remove_file_extensions():
     # test a mixture of file paths and extensions
     files = ["fov1.tiff", "fov2.tiff", "fov3.png", "fov4.jpg", "fov5.bin", "fov6.json"]
