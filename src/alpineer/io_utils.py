@@ -41,6 +41,22 @@ def validate_paths(paths):
             )
 
 
+def _match_substrings(names, substrs):
+    """Match literal substrings without cutting through alphanumeric tokens."""
+    matches = []
+    for substr in substrs:
+        # Keep explicit delimiters (e.g. the dot in ".tiff") and require a
+        # boundary only at alphanumeric ends, so "fov-1" excludes "fov-10".
+        pattern = re.escape(substr)
+        if substr[:1].isalnum():
+            pattern = r"(?<![a-zA-Z0-9])" + pattern
+        if substr[-1:].isalnum():
+            pattern += r"(?![a-zA-Z0-9])"
+        regex = re.compile(pattern)
+        matches.extend(name for name in names if regex.search(name))
+    return matches
+
+
 def list_files(dir_name, substrs=None, exact_match=False, ignore_hidden=True):
     """List all files in a directory containing at least one given substring
 
@@ -51,7 +67,8 @@ def list_files(dir_name, substrs=None, exact_match=False, ignore_hidden=True):
             Substring matching criteria, defaults to None (all files)
         exact_match (bool):
             If True, will match exact file names ('C' will match only 'C.tiff')
-            If False, will match substr pattern in file ('C' will match 'C.tiff' and 'CD30.tiff')
+            If False, match whole tokens with literal delimiters ('.tiff' matches
+            'C.tiff' but not 'C_tiff.csv', and 'C' does not match 'CD30.tiff').
         ignore_hidden (bool):
             If True, will ignore hidden files. If False, will allow hidden files to be
             matched against the search substring.
@@ -82,13 +99,7 @@ def list_files(dir_name, substrs=None, exact_match=False, ignore_hidden=True):
             if any([substr == os.path.splitext(file)[0] for substr in substrs])
         ]
     else:
-        matches = []
-        for substr in substrs:
-            substr_pattern = list(filter(bool, re.split("[^a-zA-Z0-9]", substr)))
-            for file in files:
-                file_pattern = list(filter(bool, re.split("[^a-zA-Z0-9]", file)))
-                if set(substr_pattern).issubset(file_pattern):
-                    matches.append(file)
+        matches = _match_substrings(files, substrs)
 
     return matches
 
@@ -201,7 +212,8 @@ def list_folders(dir_name, substrs=None, exact_match=False, ignore_hidden=True):
             Substring matching criteria, defaults to None (all folders)
         exact_match (bool):
             If True, will match exact folder names (so 'C' will match only 'C/').
-            If False, will match substr pattern in folder (so 'C' will match 'C/' & 'C_DIREC/').
+            If False, match whole tokens with literal delimiters ('C_' matches
+            'C_DIREC' but not 'C-DIREC').
         ignore_hidden (bool):
             If True, will ignore hidden directories. If False, will allow hidden directories to
             be matched against the search substring.
@@ -233,12 +245,6 @@ def list_folders(dir_name, substrs=None, exact_match=False, ignore_hidden=True):
             if any([substr == os.path.splitext(folder)[0] for substr in substrs])
         ]
     else:
-        matches = []
-        for substr in substrs:
-            substr_pattern = list(filter(bool, re.split("[^a-zA-Z0-9]", substr)))
-            for folder in folders:
-                folder_pattern = list(filter(bool, re.split("[^a-zA-Z0-9]", folder)))
-                if set(substr_pattern).issubset(folder_pattern):
-                    matches.append(folder)
+        matches = _match_substrings(folders, substrs)
 
     return matches
