@@ -86,32 +86,8 @@ def load_imgs_from_mibitiff(data_dir, mibitiff_files=None, channels=None, delimi
     return img_xr
 
 
-def load_imgs_from_tree(
-    data_dir, img_sub_folder=None, fovs=None, channels=None, max_image_size=None
-):
-    """Takes a set of imgs from a directory structure and loads them into an xarray.
-
-    Args:
-        data_dir (str):
-            directory containing folders of images
-        img_sub_folder (str):
-            optional name of image sub-folder within each fov
-        fovs (str, list):
-            optional list of folders to load imgs from, or the name of a single folder. Default
-            loads all folders
-        channels (list):
-            optional list of imgs to load, otherwise loads all imgs
-        max_image_size (int or None):
-            The length (in pixels) of the largest image that will be loaded. All other images will
-            be padded to bring them up to the same size.
-
-    Returns:
-        xarray.DataArray:
-            xarray with shape [fovs, x_dim, y_dim, tifs]
-    """
-
-    io_utils.validate_paths(data_dir)
-
+def _resolve_image_tree(data_dir, img_sub_folder, fovs, channels):
+    """Resolve the FOVs and channel filenames once, using the first selected FOV."""
     if fovs is None:
         # get all fovs
         fovs = io_utils.list_folders(data_dir)
@@ -164,6 +140,36 @@ def load_imgs_from_tree(
 
     if len(channels) == 0:
         raise ValueError(f"No images found in designated folder, {os.path.join(data_dir, fovs[0])}")
+
+    return fovs, img_sub_folder, channels
+
+
+def load_imgs_from_tree(
+    data_dir, img_sub_folder=None, fovs=None, channels=None, max_image_size=None
+):
+    """Takes a set of imgs from a directory structure and loads them into an xarray.
+
+    Args:
+        data_dir (str):
+            directory containing folders of images
+        img_sub_folder (str):
+            optional name of image sub-folder within each fov
+        fovs (str, list):
+            optional list of folders to load imgs from, or the name of a single folder. Default
+            loads all folders
+        channels (list):
+            optional list of imgs to load, otherwise loads all imgs
+        max_image_size (int or None):
+            The length (in pixels) of the largest image that will be loaded. All other images will
+            be padded to bring them up to the same size.
+
+    Returns:
+        xarray.DataArray:
+            xarray with shape [fovs, x_dim, y_dim, tifs]
+    """
+
+    io_utils.validate_paths(data_dir)
+    fovs, img_sub_folder, channels = _resolve_image_tree(data_dir, img_sub_folder, fovs, channels)
 
     test_img = io.imread(os.path.join(data_dir, fovs[0], img_sub_folder, channels[0]))
 
@@ -511,8 +517,8 @@ def fov_to_ome(
     channels: Optional[List[str]] = None,
 ) -> None:
     """
-    Converts a folder of FOVs into an OME-TIFF per FOV. This can be filtered out by
-    FOV and channel name.
+    Converts one FOV at a time to OME-TIFF, optionally filtering by FOV and channel.
+    If a later FOV cannot be read, previously written files remain available.
 
     Args:
         data_dir (Union[str, pathlib.Path]):
@@ -532,28 +538,43 @@ def fov_to_ome(
 
     io_utils.validate_paths([data_dir, ome_save_dir])
 
-    # Reorder the DataArray as OME-TIFFs require [Channel, Y, X]
-    fov_xr: xr.DataArray = load_imgs_from_tree(
-        data_dir=data_dir, img_sub_folder=img_sub_folder, fovs=fovs, channels=channels
-    ).transpose("fovs", "channels", "rows", "cols")
+    fov_names, sub_folder, channel_files = _resolve_image_tree(
+        data_dir, img_sub_folder, fovs, channels
+    )
+    channel_names = [os.path.splitext(filename)[0] for filename in channel_files]
 
     _compression: dict = {"algorithm": "zlib", "args": {"level": 6}}
 
-    for fov in fov_xr:
-        fov_name: str = fov.fovs.values
+    # Reuse a single CYX buffer with the first image's shape and dtype, as in load_imgs_from_tree.
+    pixels = None
+    warned_negative = False
+    for fov_name in fov_names:
+        fov_dir = pathlib.Path(data_dir) / fov_name / sub_folder
+        for index, filename in enumerate(channel_files):
+            image = io.imread(fov_dir / filename)
+            if pixels is None:
+                pixels = np.empty((len(channel_files), *image.shape[:2]), dtype=image.dtype)
+            pixels[index] = image
+            del image
+
+        assert pixels is not None  # _resolve_image_tree rejects empty channel lists.
+        if not warned_negative and np.min(pixels) < 0:
+            warnings.warn("You have images with negative values loaded in.")
+            warned_negative = True
+
         ome_file_path: pathlib.Path = pathlib.Path(ome_save_dir) / f"{fov_name}.ome.tiff"
 
         # Set metadata for the OME-TIFF
         _metadata = {
             "axes": "CYX",
-            "Channel": {"Name": fov.channels.values.tolist()},
+            "Channel": {"Name": channel_names},
             "Name": fov_name,
         }
 
         # Write the OME-TIFF
         with TiffWriter(ome_file_path, ome=True) as ome_tiff:
             ome_tiff.write(
-                data=fov.values,
+                data=pixels,
                 photometric="minisblack",
                 compression=_compression["algorithm"],
                 compressionargs=_compression["args"],

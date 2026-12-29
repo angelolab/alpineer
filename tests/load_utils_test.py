@@ -704,7 +704,7 @@ class TestOMEConversion:
     )
     @pytest.mark.parametrize(
         "channels",
-        [["chan0"], ["chan0", "chan1", "chan3"], None],
+        [["chan0"], ["chan3", "chan0", "chan1"], None],
         ids=["single_channel", "multiple_channels", "all_channels"],
     )
     def test_fov_to_ome(self, fovs, channels) -> None:
@@ -723,16 +723,56 @@ class TestOMEConversion:
         # Assert that the OME-TIFF files contain the correct data / metadata
         for fov_name in fovs:
             with TiffFile(self.save_path / f"{fov_name}.ome.tiff") as ome_tiff:
-                _image_name, _channels = self._get_ome_metadata(ome_tiff)
-
-                # Assert that the image name in the metadata is correct
-                assert _image_name == fov_name
+                image_name, actual_channels = self._get_ome_metadata(ome_tiff)
+                assert image_name == fov_name
+                assert actual_channels == list(channels)
+                assert len(ome_tiff.pages) == len(channels)
 
                 # Assert that the channel values in the OME-TIFF are correct.
                 for page, chan in zip(ome_tiff.pages, channels):
                     actual_data = page.asarray()
                     desired_data = self.data_xr.sel(fovs=fov_name, channels=chan).values
                     np.testing.assert_equal(actual_data, desired_data)
+
+    def test_fov_to_ome_finishes_first_fov_before_reading_next(self, monkeypatch) -> None:
+        imread = io.imread
+        first_output = self.save_path / "fov2.ome.tiff"
+
+        def read_image(path):
+            if pathlib.Path(path).parent.name == "fov0":
+                assert first_output.is_file()
+            return imread(path)
+
+        monkeypatch.setattr(io, "imread", read_image)
+        load_utils.fov_to_ome(self.test_dir, self.save_path, fovs=["fov2", "fov0"])
+        assert (self.save_path / "fov0.ome.tiff").is_file()
+
+    def test_fov_to_ome_keeps_completed_fovs_on_read_error(self) -> None:
+        with pytest.raises(FileNotFoundError):
+            load_utils.fov_to_ome(
+                self.test_dir, self.save_path, fovs=["fov1", "missing"], channels=["chan2"]
+            )
+
+        assert not (self.save_path / "missing.ome.tiff").exists()
+        with TiffFile(self.save_path / "fov1.ome.tiff") as ome_tiff:
+            assert self._get_ome_metadata(ome_tiff) == ("fov1", ["chan2"])
+            expected = self.data_xr.sel(fovs="fov1", channels="chan2")
+            np.testing.assert_array_equal(ome_tiff.asarray(), expected.values)
+
+    def test_fov_to_ome_uses_first_fovs_channels(self, tmp_path) -> None:
+        data_dir = tmp_path / "inputs"
+        data_dir.mkdir()
+        _, data = test_utils.create_paired_xarray_fovs(
+            data_dir, ["a", "b"], ["Y", "X"], img_shape=(8, 12), sub_dir="images", fills=True
+        )
+        # An extra channel in a later FOV must not change the selected channels.
+        shutil.copy(data_dir / "b/images/X.tiff", data_dir / "b/images/extra.tiff")
+
+        load_utils.fov_to_ome(data_dir, self.save_path, img_sub_folder="images")
+        with TiffFile(self.save_path / "b.ome.tiff") as ome_tiff:
+            assert self._get_ome_metadata(ome_tiff) == ("b", ["X", "Y"])
+            expected = data.sel(fovs="b", channels=["X", "Y"]).transpose("channels", "rows", "cols")
+            np.testing.assert_array_equal(ome_tiff.asarray(), expected.values)
 
     def test_ome_to_fov(self) -> None:
         # Only need to test for 1 FOV / 1 OME-TIFF b/c `ome_to_fov` is `1-to-1'
